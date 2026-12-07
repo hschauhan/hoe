@@ -1753,11 +1753,19 @@ void do_toggle_bidir(EditState *s)
 void do_line_numbers(EditState *s)
 {
     s->line_numbers = !s->line_numbers;
+    edit_invalidate(s);
 }
 
 void do_global_set_line_numbers(EditState *s, int mode)
 {
+    QEmacsState *qs = &qe_state;
+    EditState *e;
+
     g_line_num_mode = mode;
+    for (e = qs->first_window; e != NULL; e = e->next_window) {
+        e->line_numbers = mode;
+        edit_invalidate(e);
+    }
 }
 
 void do_global_set_highlight_over_margin(EditState *s, int mode)
@@ -2977,7 +2985,6 @@ int text_display(EditState *s, DisplayState *ds, int offset)
     int char_index, colored_nb_chars;
 
     line_num = 0; /* avoid warning */
-    s->line_numbers = g_line_num_mode;
     if (s->line_numbers || s->colorize_func) {
         eb_get_pos(s->b, &line_num, &col_num, offset);
     }
@@ -6154,6 +6161,7 @@ int text_mode_init(EditState *s, ModeSavedData *saved_data)
         s->tab_size = g_tab_size;
         s->indent_size = g_indent_size;
         s->indent_tabs_mode = g_indent_tabs_mode;
+        s->line_numbers = g_line_num_mode;
         s->default_style = QE_STYLE_DEFAULT;
         s->wrap = WRAP_LINE;
     } else {
