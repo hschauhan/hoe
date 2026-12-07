@@ -349,9 +349,14 @@ void eb_delete(EditBuffer *b, int offset, int size)
 
     if (offset >= b->total_size)
         return;
+    if (size <= 0)
+        return;
+    if (offset + size > b->total_size)
+        size = b->total_size - offset;
+
+    eb_addlog(b, LOGOP_DELETE, offset, size);
 
     b->total_size -= size;
-    eb_addlog(b, LOGOP_DELETE, offset, size);
 
     /* find the correct page */
     p = find_page(b, &offset);
@@ -406,6 +411,8 @@ void log_reset(EditBuffer *b)
         b->log_new_index = 0;
         b->log_current = 0;
         b->nb_logs = 0;
+        b->log_group = 0;
+        b->log_group_has_entry = 0;
     }
     b->modified = 0;
 }
@@ -590,6 +597,26 @@ void eb_offset_callback(EditBuffer *b,
 /************************************************************/
 /* undo buffer */
 
+void eb_start_log_group(EditBuffer *b)
+{
+    if (!b)
+        return;
+    if (b->log_group == 0) {
+        b->log_group_has_entry = 0;
+    }
+    b->log_group++;
+}
+
+void eb_end_log_group(EditBuffer *b)
+{
+    if (!b || b->log_group <= 0)
+        return;
+    b->log_group--;
+    if (b->log_group == 0) {
+        b->log_group_has_entry = 0;
+    }
+}
+
 static void eb_addlog(EditBuffer *b, enum LogOperation op,
                       int offset, int size)
 {
@@ -628,11 +655,25 @@ static void eb_addlog(EditBuffer *b, enum LogOperation op,
         b->nb_logs--;
     }
 
+    if (!b->in_undo) {
+        b->log_current = 0;
+    }
+
     /* header */
     lb.op = op;
+    lb.flags = 0;
+    lb.was_modified = was_modified;
+    lb.pad = 0;
     lb.offset = offset;
     lb.size = size;
-    lb.was_modified = was_modified;
+
+    if (b->log_group > 0) {
+        if (b->log_group_has_entry) {
+            lb.flags |= LOGFLAG_CHAIN;
+        }
+        b->log_group_has_entry = 1;
+    }
+
     eb_write(b->log_buffer, b->log_new_index,
              (unsigned char *) &lb, sizeof(LogBuffer));
     b->log_new_index += sizeof(LogBuffer);
@@ -662,68 +703,101 @@ void do_undo(EditState *s)
     EditBuffer *b = s->b;
     int log_index, saved, size_trailer;
     LogBuffer lb;
+    int chained;
+    int undone_count = 0;
+    int undo_group_started = 0;
 
-    if (!b->log_buffer)
+    if (!b || !b->log_buffer)
         return;
 
-    if (s->qe_state->last_cmd_func != do_undo)
+    if (s->qe_state && s->qe_state->last_cmd_func != do_undo)
         b->log_current = 0;
 
-    if (b->log_current == 0) {
-        log_index = b->log_new_index;
-    } else {
-        log_index = b->log_current - 1;
+    b->in_undo = 1;
+
+    for (;;) {
+        if (b->log_current == 0) {
+            log_index = b->log_new_index;
+        } else {
+            log_index = b->log_current - 1;
+        }
+        if (log_index <= 0) {
+            if (undone_count == 0)
+                put_status(s, "No futher undo information");
+            break;
+        }
+
+        /* go backward */
+        log_index -= sizeof(int);
+        eb_read(b->log_buffer, log_index, (unsigned char *)&size_trailer, sizeof(int));
+        log_index -= size_trailer + sizeof(LogBuffer);
+
+        /* log_current is 1 + index to have zero as default value */
+        b->log_current = log_index + 1;
+
+        /* play the log entry */
+        eb_read(b->log_buffer, log_index, (unsigned char *)&lb, sizeof(LogBuffer));
+        log_index += sizeof(LogBuffer);
+
+        chained = (lb.flags & LOGFLAG_CHAIN) ? 1 : 0;
+
+        if (chained && !undo_group_started) {
+            eb_start_log_group(b);
+            undo_group_started = 1;
+        }
+
+        switch(lb.op) {
+        case LOGOP_WRITE:
+            /* we must disable the log because we want to record a single
+               write (we should have the single operation: eb_write_buffer) */
+            saved = b->save_log;
+            b->save_log = 0;
+            eb_delete(b, lb.offset, lb.size);
+            eb_insert_buffer(b, lb.offset, b->log_buffer, log_index, lb.size);
+            b->save_log = saved;
+            eb_addlog(b, LOGOP_WRITE, lb.offset, lb.size);
+            s->offset = lb.offset + lb.size;
+            break;
+        case LOGOP_DELETE:
+            /* we must also disable the log there because the log buffer
+               would be modified BEFORE we insert it by the implicit
+               eb_addlog */
+            saved = b->save_log;
+            b->save_log = 0;
+            eb_insert_buffer(b, lb.offset, b->log_buffer, log_index, lb.size);
+            b->save_log = saved;
+            eb_addlog(b, LOGOP_INSERT, lb.offset, lb.size);
+            s->offset = lb.offset + lb.size;
+            break;
+        case LOGOP_INSERT:
+            eb_delete(b, lb.offset, lb.size);
+            s->offset = lb.offset;
+            break;
+        default:
+            abort();
+        }
+
+        b->modified = lb.was_modified;
+        undone_count++;
+
+        if (!chained) {
+            if (undo_group_started) {
+                eb_end_log_group(b);
+                undo_group_started = 0;
+            }
+            break;
+        }
     }
-    if (log_index == 0) {
-        put_status(s, "No futher undo information");
-        return;
-    } else {
+
+    if (undo_group_started) {
+        eb_end_log_group(b);
+    }
+
+    b->in_undo = 0;
+
+    if (undone_count > 0) {
         put_status(s, "Undo!");
     }
-    /* go backward */
-    log_index -= sizeof(int);
-    eb_read(b->log_buffer, log_index, (unsigned char *)&size_trailer, sizeof(int));
-    log_index -= size_trailer + sizeof(LogBuffer);
-
-    /* log_current is 1 + index to have zero as default value */
-    b->log_current = log_index + 1;
-
-    /* play the log entry */
-    eb_read(b->log_buffer, log_index, (unsigned char *)&lb, sizeof(LogBuffer));
-    log_index += sizeof(LogBuffer);
-
-    switch(lb.op) {
-    case LOGOP_WRITE:
-        /* we must disable the log because we want to record a single
-           write (we should have the single operation: eb_write_buffer) */
-        saved = b->save_log;
-        b->save_log = 0;
-        eb_delete(b, lb.offset, lb.size);
-        eb_insert_buffer(b, lb.offset, b->log_buffer, log_index, lb.size);
-        b->save_log = saved;
-        eb_addlog(b, LOGOP_WRITE, lb.offset, lb.size);
-        s->offset = lb.offset + lb.size;
-        break;
-    case LOGOP_DELETE:
-        /* we must also disable the log there because the log buffer
-           would be modified BEFORE we insert it by the implicit
-           eb_addlog */
-        saved = b->save_log;
-        b->save_log = 0;
-        eb_insert_buffer(b, lb.offset, b->log_buffer, log_index, lb.size);
-        b->save_log = saved;
-        eb_addlog(b, LOGOP_INSERT, lb.offset, lb.size);
-        s->offset = lb.offset + lb.size;
-        break;
-    case LOGOP_INSERT:
-        eb_delete(b, lb.offset, lb.size);
-        s->offset = lb.offset;
-        break;
-    default:
-        abort();
-    }
-
-    b->modified = lb.was_modified;
 }
 
 /************************************************************/

@@ -387,7 +387,8 @@ void qe_ungrab_keys(void);
 #define MAX_PAGE_SIZE 4096
 //#define MAX_PAGE_SIZE 16
 
-#define NB_LOGS_MAX 50
+#define NB_LOGS_MAX 2000
+#define LOGFLAG_CHAIN 0x01
 
 #define PG_READ_ONLY    0x0001 /* the page is read only */
 #define PG_VALID_POS    0x0002 /* set if the nb_lines / col fields are up to date */
@@ -467,6 +468,9 @@ typedef struct EditBuffer {
     int log_new_index, log_current;
     struct EditBuffer *log_buffer;
     int nb_logs;
+    int log_group;
+    int log_group_has_entry;
+    int in_undo;
 
     /* modification callbacks */
     EditBufferCallbackList *first_callback;
@@ -505,12 +509,16 @@ typedef struct EditBufferDataType {
 /* header of log operation */
 typedef struct LogBuffer {
     u8 op;
+    u8 flags;
     u8 was_modified;
+    u8 pad;
     int offset;
     int size;
 } LogBuffer;
 
 void eb_init(void);
+void eb_start_log_group(EditBuffer *b);
+void eb_end_log_group(EditBuffer *b);
 int eb_read(EditBuffer *b, int offset, u8 *buf, int size);
 void eb_write(EditBuffer *b, int offset, u8 *buf, int size);
 void eb_insert_buffer(EditBuffer *dest, int dest_offset, 
