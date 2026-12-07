@@ -1,6 +1,6 @@
 /*
  * cscope mode for QEmacs.
- * Copyright (c) 2020 Himanshu Chauhan
+ * Copyright (c) 2020 Himanshu Chauhan <himanshu@thechauhan.dev>
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public

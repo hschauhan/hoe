@@ -1,5 +1,6 @@
 /*
  * Unit tests for rectangle operations in HoE
+ * Copyright (c) 2026 Himanshu Chauhan <himanshu@thechauhan.dev>
  */
 #include <stdio.h>
 #include <stdlib.h>

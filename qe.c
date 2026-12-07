@@ -6452,7 +6452,7 @@ static void show_help(void)
 {
     CmdOptionDef *p;
     printf("BASE Qemacs version 0.3.3, Copyright (c) 2000-2003 Fabrice Bellard\n");
-    printf("HoE version " QE_VERSION " Copyright (c) 2020 Himanshu Chauhan\n");
+    printf("HoE version " QE_VERSION " Copyright (c) 2020 Himanshu Chauhan <himanshu@thechauhan.dev>\n");
 
     /* generate usage */
     printf("usage: qe");
@@ -6486,7 +6486,7 @@ static void show_help(void)
 
 static void show_version(void)
 {
-    printf("Himanshu's Own Emacs - HoE - Copyright (c) 2020 Himanshu Chauhan\n");
+    printf("Himanshu's Own Emacs - HoE - Copyright (c) 2020 Himanshu Chauhan <himanshu@thechauhan.dev>\n");
     printf("\t\tVersion: " QE_VERSION "\n");
     printf("Based on Qemacs 0.3.3 => Copyright (c) 2000-2003 Fabrice Bellard\n");
     exit(1);

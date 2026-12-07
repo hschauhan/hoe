@@ -33,3 +33,6 @@ There is nothing to configure on Hoe. Just do "make".
 # Licensing
 QEmacs is released under the GNU Lesser General Public License so is Hoe.
 (readthe accompagning COPYING file).
+
+# Author
+Himanshu Chauhan <himanshu@thechauhan.dev>

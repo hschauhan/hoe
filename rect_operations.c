@@ -1,6 +1,6 @@
 /*
  * Rectangle operations on buffers (C-x r prefix in Emacs)
- * Copyright (c) 2020-2026 Himanshu Chauhan
+ * Copyright (c) 2020-2026 Himanshu Chauhan <himanshu@thechauhan.dev>
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
