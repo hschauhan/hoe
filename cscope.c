@@ -21,6 +21,7 @@
 #include <string.h>
 #include <libgen.h>
 #include <unistd.h>
+#include <errno.h>
 
 #define PRETTY_WRITE 1
 
@@ -39,7 +40,7 @@ typedef struct CscopeMark {
 typedef struct CscopeMarkStack {
 #define CSCOPE_STACK_SZ		1024
     int index;
-    CscopeMark stack[1024];
+    CscopeMark stack[CSCOPE_STACK_SZ];
 } CscopeMarkStack;
 
 typedef struct CscopeState {
@@ -62,9 +63,35 @@ CscopeState cs;
 
 void do_load_at_line(EditState *s, const char *filename, int line);
 
+static int is_valid_buffer(EditBuffer *b)
+{
+    QEmacsState *qs = &qe_state;
+    EditBuffer *cur;
+    if (!b)
+        return 0;
+    for (cur = qs->first_buffer; cur != NULL; cur = cur->next) {
+        if (cur == b)
+            return 1;
+    }
+    return 0;
+}
+
+static int is_valid_window(EditState *s)
+{
+    QEmacsState *qs = &qe_state;
+    EditState *cur;
+    if (!s)
+        return 0;
+    for (cur = qs->first_window; cur != NULL; cur = cur->next_window) {
+        if (cur == s)
+            return 1;
+    }
+    return 0;
+}
+
 static int cscope_push_mark(EditBuffer *b, int offset)
 {
-    if (cs.cstack.index >= CSCOPE_STACK_SZ)
+    if (cs.cstack.index >= CSCOPE_STACK_SZ - 1)
         return -1;
 
     cs.cstack.index++;
@@ -132,17 +159,26 @@ char *cscope_get_home_dir(void)
 
 static char *cscope_search_symbol_file(char *dir)
 {
-    char *nd;
-    //char *homedir = get_home_dir();
+    char tmp[1024];
 
-    if (!cscope_symbol_file_exists(dir)) {
-        nd = dirname(dir);
-        if (strlen(nd) == strlen("/"))
-            return NULL;
-        return cscope_search_symbol_file(nd);
+    if (!dir || strlen(dir) == 0)
+        return NULL;
+
+    pstrcpy(tmp, sizeof(tmp), dir);
+
+    while (strlen(tmp) > 0) {
+        if (cscope_symbol_file_exists(tmp)) {
+            pstrcpy(dir, 1024, tmp);
+            return dir;
+        }
+        if (!strcmp(tmp, "/") || !strcmp(tmp, "."))
+            break;
+        char *parent = dirname(tmp);
+        if (!parent || !strcmp(parent, tmp))
+            break;
     }
 
-    return dir;
+    return NULL;
 }
 
 static void cscope_select_file(EditState *s)
@@ -151,10 +187,15 @@ static void cscope_select_file(EditState *s)
     char fpath[2048];
 
     index = list_get_pos(s);
-    if (index < 0 || index >= cs.entries)
+    if (index < 0 || index >= cs.entries || !cs.out)
         return;
 
-    put_status(s, "Save %d offset in %s", s->offset, cs.os->b->name);
+    if (!cs.os || !is_valid_window(cs.os) || !is_valid_buffer(cs.os->b)) {
+        put_status(s, "Original editing buffer is no longer valid");
+        return;
+    }
+
+    put_status(s, "Save offset %d in %s", cs.os->offset, cs.os->b->name);
     if (cscope_push_mark(cs.os->b, cs.os->offset)) {
         put_status(s, "Cscope stack full!");
     }
@@ -163,16 +204,49 @@ static void cscope_select_file(EditState *s)
     do_load_at_line(cs.os, fpath, cs.out[index].line);
 }
 
+static void shell_escape_arg(char *dest, int dest_size, const char *src)
+{
+    int d = 0;
+    if (dest_size <= 2) {
+        if (dest_size > 0) dest[0] = '\0';
+        return;
+    }
+    dest[d++] = '\'';
+    while (*src && d < dest_size - 5) {
+        if (*src == '\'') {
+            dest[d++] = '\'';
+            dest[d++] = '\\';
+            dest[d++] = '\'';
+            dest[d++] = '\'';
+        } else {
+            dest[d++] = *src;
+        }
+        src++;
+    }
+    dest[d++] = '\'';
+    dest[d] = '\0';
+}
+
 int cscope_query(char *symdir, int opc, char *sym, char **response, int *len)
 {
     char cs_command[2048];
+    char symdir_file[1024];
+    char q_symdir_file[1024];
+    char q_sym[512];
     FILE *co;
     int rc;
     int tlen, nr_reads = 1;
     char *outbuf = NULL, *ob;
 
+    *response = NULL;
+    *len = 0;
+
+    snprintf(symdir_file, sizeof(symdir_file), "%s/cscope.out", symdir);
+    shell_escape_arg(q_symdir_file, sizeof(q_symdir_file), symdir_file);
+    shell_escape_arg(q_sym, sizeof(q_sym), sym ? sym : "");
+
     snprintf(cs_command, sizeof(cs_command),
-             "cscope -p8 -d -f %s/cscope.out -L%d %s", symdir, opc, sym);
+             "cscope -p8 -d -f %s -L%d %s", q_symdir_file, opc, q_sym);
 
     outbuf = malloc(OUTBUF_WIN_SZ);
     if (outbuf == NULL)
@@ -188,8 +262,8 @@ int cscope_query(char *symdir, int opc, char *sym, char **response, int *len)
 
     tlen = 0;
     for(;;) {
-        rc = fread(outbuf+tlen, 1, OUTBUF_WIN_SZ, co);
-        if (rc == 0 || rc < OUTBUF_WIN_SZ) {
+        rc = fread(outbuf + tlen, 1, OUTBUF_WIN_SZ, co);
+        if (rc < OUTBUF_WIN_SZ) {
             if (ferror(co)) {
                 free(outbuf);
                 pclose(co);
@@ -210,14 +284,14 @@ int cscope_query(char *symdir, int opc, char *sym, char **response, int *len)
             pclose(co);
             return -1;
         }
-        memset(ob + ((nr_reads-1) * OUTBUF_WIN_SZ), 0, OUTBUF_WIN_SZ);
+        memset(ob + ((nr_reads - 1) * OUTBUF_WIN_SZ), 0, OUTBUF_WIN_SZ);
         outbuf = ob;
     }
 
 out:
+    pclose(co);
     *response = outbuf;
     *len = tlen;
-    pclose(co);
 
     if (tlen == 0)
         return -1;
@@ -229,83 +303,78 @@ void cscope_parse_line(char *line, CscopeOutput *out)
 {
     int state = 0;
     int i = 0;
-    char lstr[8];
+    char lstr[16];
+
+    memset(out, 0, sizeof(*out));
 
     for (;;) {
         switch(state) {
         case 0: /* file name with relative path */
-            while (*line != ' ') {
-                if (i >= sizeof(out->file)-1) {
-                    line++;
-                    continue;
+            i = 0;
+            while (*line != ' ' && *line != '\t' && *line != '\n' && *line != '\0') {
+                if (i < (int)sizeof(out->file) - 1) {
+                    out->file[i++] = *line;
                 }
-                out->file[i] = *line;
                 line++;
-                i++;
             }
             out->file[i] = '\0';
+            if (*line == '\0' || *line == '\n')
+                goto out;
+            while (*line == ' ' || *line == '\t')
+                line++;
             state++;
-            line++;
             break;
 
         case 1: /* symbol scope */
             i = 0;
-            while (*line != ' ') {
-                if (i >= sizeof(out->sym)-1) {
-                    line++;
-                    continue;
+            while (*line != ' ' && *line != '\t' && *line != '\n' && *line != '\0') {
+                if (i < (int)sizeof(out->sym) - 1) {
+                    out->sym[i++] = *line;
                 }
-                out->sym[i] = *line;
                 line++;
-                i++;
             }
             out->sym[i] = '\0';
+            if (*line == '\0' || *line == '\n')
+                goto out;
+            while (*line == ' ' || *line == '\t')
+                line++;
             state++;
-            line++;
             break;
 
         case 2: /* line number */
             i = 0;
-            memset(lstr, 0, sizeof(lstr));
-            while (*line != ' ') {
-                if (i >= 7) {
-                    line++;
-                    continue;
+            while (*line != ' ' && *line != '\t' && *line != '\n' && *line != '\0') {
+                if (i < (int)sizeof(lstr) - 1) {
+                    lstr[i++] = *line;
                 }
-                lstr[i] = *line;
-                i++;
                 line++;
             }
-            lstr[7] = '\0';
+            lstr[i] = '\0';
             out->line = atoi(lstr);
+            if (*line == '\0' || *line == '\n')
+                goto out;
+            while (*line == ' ' || *line == '\t')
+                line++;
             state++;
-            line++;
             break;
 
         case 3: /* context or preview of the line */
             i = 0;
-            while (*line != '\n' ||
-                   *line != '\0' ||
-                   *line != 0) {
-                       if (i >= sizeof(out->context)-1) {
-                           out->context[i-1] = '\0';
-                           goto out;
-                       }
-                       out->context[i] = *line;
-                       line++;
-                       i++;
+            while (*line != '\n' && *line != '\0') {
+                if (i < (int)sizeof(out->context) - 1) {
+                    out->context[i++] = *line;
+                }
+                line++;
             }
             out->context[i] = '\0';
-            state++;
             goto out;
-            break;
 
         default:
-            break;
+            goto out;
         }
     }
 
- out:
+out:
     return;
 }
 
@@ -313,12 +382,15 @@ CscopeOutput *cscope_parse_output(char *output, int nr_entries)
 {
     int i = 0;
     char *tok;
+    if (nr_entries <= 0 || output == NULL)
+        return NULL;
+
     CscopeOutput *out = malloc(nr_entries * sizeof(CscopeOutput));
     if (out == NULL)
         return NULL;
 
     tok = strtok(output, "\n");
-    while (tok != NULL) {
+    while (tok != NULL && i < nr_entries) {
         cscope_parse_line(tok, &out[i]);
         i++;
         tok = strtok(NULL, "\n");
@@ -339,42 +411,48 @@ void cscope_colorize_line(unsigned int *buf, int len,
                           int *colorize_state_ptr, int state_only)
 {
     int state = CS_FILE;
-    unsigned int *p, *p1;
+    unsigned int *p, *p1, *p_end;
     int delim = ' ';
 
-    if (*buf == '\n')
+    (void)colorize_state_ptr;
+    (void)state_only;
+
+    if (len <= 0 || *buf == '\n')
         return;
 
-    p1 = p = buf;
+    p = buf;
+    p_end = buf + len;
 
-    for (;;) {
-        while (*++p == delim) continue;
-        p1 = p;
-        while (*p != delim) {
+    while (p < p_end && *p != '\n') {
+        while (p < p_end && *p == delim)
             p++;
-        }
+        if (p >= p_end || *p == '\n')
+            break;
+
+        p1 = p;
+        while (p < p_end && *p != delim && *p != '\n')
+            p++;
+
         switch (state) {
         case CS_FILE:
             set_color(p1, p - p1, QE_STYLE_FUNCTION);
-            state++;
-            break;
-
-        case CS_SYM:
-            set_color(p1, p - p1, QE_STYLE_TYPE);
-            state++;
-            delim = '\n';
+            state = CS_LINE;
             break;
 
         case CS_LINE:
             set_color(p1, p - p1, QE_STYLE_STRING);
-            state++;
+            state = CS_SYM;
+            break;
+
+        case CS_SYM:
+            set_color(p1, p - p1, QE_STYLE_TYPE);
+            state = CS_CONTEXT;
+            delim = '\n';
             break;
 
         case CS_CONTEXT:
             set_color(p1, p - p1, QE_STYLE_PREPROCESS);
-            state++;
             goto out;
-            break;
         }
     }
 
@@ -389,28 +467,51 @@ void cscope_query_and_show(EditState *s)
     EditBuffer *b;
     EditState *e;
     int x, y, rlen, ln, cn;
-    char *cs_resp;
+    char *cs_resp = NULL;
     char fpath[2048];
 
-    if (cscope_query(cs.symdir, cs.op, cs.sym, &cs_resp, &rlen) < 0) {
+    if (cscope_query(cs.symdir, cs.op, cs.sym, &cs_resp, &rlen) < 0 || !cs_resp) {
         put_status(s, "cscope query failed");
+        if (cs_resp)
+            free(cs_resp);
         return;
     }
 
     if ((b = eb_find("*cscope*")) == NULL) {
         b = eb_new("*cscope*", BF_READONLY | BF_SYSTEM);
-        if (b == NULL)
+        if (b == NULL) {
+            free(cs_resp);
             return;
-    } else
+        }
+    } else {
         /* if found a previous buffer, clear it up */
         eb_delete(b, 0, b->total_size);
+    }
 
     /* write the current cscope output */
     eb_write(b, 0, (unsigned char *)cs_resp, rlen);
     eb_get_pos(b, &ln, &cn, b->total_size);
-    cs.entries = ln;
-    cs.out = cscope_parse_output(cs_resp, ln);
     (void)cn;
+
+    if (ln <= 0) {
+        put_status(s, "No matches found for %s", cs.sym ? cs.sym : "");
+        free(cs_resp);
+        return;
+    }
+
+    cs.entries = ln;
+    if (cs.out) {
+        free(cs.out);
+        cs.out = NULL;
+    }
+    cs.out = cscope_parse_output(cs_resp, ln);
+    free(cs_resp);
+    cs_resp = NULL;
+
+    if (!cs.out) {
+        put_status(s, "Failed to parse cscope output");
+        return;
+    }
 
 #if PRETTY_WRITE
     y = 0; /* offset in buffer */
@@ -422,11 +523,26 @@ void cscope_query_and_show(EditState *s)
                      cs.out[cn].sym, cs.out[cn].context);
         eb_write(b, y, (unsigned char *)fpath, x);
         y += x;
-        memset(fpath, 0, sizeof(fpath));
     }
 #endif
 
-    if (ln > 1) {
+    if (ln == 1) {
+        put_status(s, "1 match found: %s:%d", cs.out[0].file, cs.out[0].line);
+        if (cs.os && is_valid_window(cs.os) && is_valid_buffer(cs.os->b)) {
+            cscope_push_mark(cs.os->b, cs.os->offset);
+            snprintf(fpath, sizeof(fpath), "%s/%s", cs.symdir, cs.out[0].file);
+            do_load_at_line(cs.os, fpath, cs.out[0].line);
+        }
+        return;
+    }
+
+    /* ln > 1: check if a window displaying *cscope* already exists */
+    for (e = qs->first_window; e != NULL; e = e->next_window) {
+        if (e->b == b)
+            break;
+    }
+
+    if (!e) {
         if (!split_horizontal) {
             x = (s->x2 + s->x1) / 2;
             e = edit_new(b, x, s->y1, s->x2 - x,
@@ -441,46 +557,48 @@ void cscope_query_and_show(EditState *s)
                          WF_MODELINE | (s->flags & WF_RSEPARATOR));
             s->y2 = y;
         }
+    }
 
+    if (e) {
         do_set_mode(e, &cscope_mode, NULL);
-
+        e->offset = 0;
         qs->active_window = e;
         do_refresh(e);
-    } else {
-        put_status(s, "Save %d offset in %s", s->offset, cs.os->b->name);
-        cscope_push_mark(s->b, s->offset);
-        snprintf(fpath, sizeof(fpath), "%s/%s", cs.symdir, cs.out[0].file);
-        do_load_at_line(s, fpath, cs.out[0].line);
     }
 }
 
 static void cscope_query_symbol(void *opaque, char *reply)
 {
+    (void)opaque;
     if (reply && strlen(reply) != 0) {
-        if (cs.sym) free(cs.sym);
+        if (cs.sym)
+            free(cs.sym);
         cs.sym = strdup(reply);
+    }
+    if (reply)
         free(reply);
-    } else if (reply == NULL)
-        return;
 
     if (cs.sym == NULL)
         return;
 
-    cscope_query_and_show(cs.os);
+    if (cs.os && is_valid_window(cs.os))
+        cscope_query_and_show(cs.os);
 }
 
 static void do_cscope_operation(EditState *s, int op)
 {
     char status[512];
     char suggestion[256];
+    char current_dir[1024], *c;
+    char *cdir;
+
     cs.op = op;
     cs.os = s;
-    char current_dir[1024], *c;
-    char *cdir = getcwd(current_dir, sizeof(current_dir));
+    cdir = getcwd(current_dir, sizeof(current_dir));
 
     cscope_free_previous_allocs();
 
-    if (cs.symdir == NULL) {
+    if (cs.symdir == NULL && cdir) {
         c = cscope_search_symbol_file(cdir);
         if (c)
             cs.symdir = strdup(c);
@@ -496,7 +614,8 @@ static void do_cscope_operation(EditState *s, int op)
     cs.sym = do_read_word_at_offset(s);
     if (cs.sym == NULL || (cs.sym && strlen(cs.sym) == 0)) {
         memset(suggestion, 0, sizeof(suggestion));
-        if (cs.sym) free(cs.sym);
+        if (cs.sym)
+            free(cs.sym);
         cs.sym = NULL;
     } else {
         snprintf(suggestion, sizeof(suggestion), "[default %s]", cs.sym);
@@ -548,10 +667,16 @@ static void do_cscope_pop_mark(EditState *s)
         return;
     }
 
-    put_status(s, "Pop %d offset in %s", csm.offset, csm.b->name);
+    if (!is_valid_buffer(csm.b)) {
+        put_status(s, "Target buffer is no longer valid");
+        return;
+    }
 
-    cs.os->offset = csm.offset;
-    switch_to_buffer(cs.os, csm.b);
+    put_status(s, "Pop offset %d in %s", csm.offset, csm.b->name);
+
+    EditState *target = (cs.os && is_valid_window(cs.os)) ? cs.os : s;
+    target->offset = csm.offset;
+    switch_to_buffer(target, csm.b);
 }
 
 static void do_query_symbol_directory(void *opaque, char *reply)
@@ -560,63 +685,53 @@ static void do_query_symbol_directory(void *opaque, char *reply)
     const char *homedir;
     char *or = reply;
     struct stat st;
-    cs.symdir = malloc(1024);
-
-    if (cs.symdir == NULL) {
-        put_status(s, "No memory!");
-        return;
-    }
+    char path[1024];
 
     if (reply == NULL)
         return;
 
     if (*reply == '~') {
         homedir = cscope_get_home_dir();
-
         reply++;
-
-        /* since ~file is also valid check if / is given by user
-         * and skip it.
-         */
-        if (*reply == '/') reply++;
-        snprintf(cs.symdir, 1024, "%s/%s", homedir, reply);
+        if (*reply == '/')
+            reply++;
+        snprintf(path, sizeof(path), "%s/%s", homedir, reply);
     } else if (*reply == '/') {
-        strncpy(cs.symdir, reply, 1023);
-        cs.symdir[1023] = '\0';
+        pstrcpy(path, sizeof(path), reply);
     } else {
         put_status(s, "Please provide absolute path.");
-        goto out;
+        free(or);
+        return;
     }
 
-    if (stat(cs.symdir, &st) < 0) {
+    if (stat(path, &st) < 0) {
         if (errno == ENOENT) {
             put_status(s, "Symbol directory doesn't exist");
         } else {
             put_status(s, "Unknown error in checking symbol directory");
         }
-        goto out;
+        free(or);
+        return;
     }
 
     if ((st.st_mode & S_IFMT) != S_IFDIR) {
         put_status(s, "Symbol path is not a directory");
-        goto out;
+        free(or);
+        return;
     }
 
-    if (!cscope_symbol_file_exists(cs.symdir)) {
-        put_status(s, "No symbol file in %s directory", cs.symdir);
-        goto out;
+    if (!cscope_symbol_file_exists(path)) {
+        put_status(s, "No symbol file in %s directory", path);
+        free(or);
+        return;
     }
+
+    if (cs.symdir)
+        free(cs.symdir);
+    cs.symdir = strdup(path);
 
     free(or);
-
     put_status(s, "Cscope symbol file at: %s", cs.symdir);
-
-    return;
-
-out:
-    free(cs.symdir);
-    cs.symdir = NULL;
-    free(or);
 }
 
 static void do_cscope_set_symbol_directory(EditState *s)
@@ -630,7 +745,7 @@ static void do_cscope_set_symbol_directory(EditState *s)
                     do_query_symbol_directory, (void *)s);
 }
 
-/* specific bufed commands */
+/* specific cscope commands */
 static CmdDef cscope_mode_commands[] = {
     CMD0( KEY_RET, ' ', "cscope-select", cscope_select_file)
     CMD1( KEY_CTRL('g'), KEY_NONE, "delete-window", do_delete_window, 0)
@@ -673,17 +788,7 @@ static void cscope_mode_close(EditState *s)
 
 static int cscope_mode_probe(ModeProbeData *p)
 {
-    const char *r;
-
-    /* currently, only use the file extension */
-    r = strrchr((char *)p->filename, '.');
-    if (r) {
-        r++;
-        if (!strcasecmp(r, "c")   ||
-            !strcasecmp(r, "h")   ||
-            !strcasecmp(r, "cpp"))
-            return 100;
-    }
+    (void)p;
     return 0;
 }
 
