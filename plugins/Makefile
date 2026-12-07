@@ -23,6 +23,7 @@ CFLAGS=-O2 -Wall -g -fPIC $(INCLUDES) $(DEFINES)
 all: $(DIST_LIB)
 
 $(DIST_LIB): $(LIB)
+	install -d $(HOME)/.hoe
 	install -s -m 644 $< $@
 
 install: $(DIST_LIB)
