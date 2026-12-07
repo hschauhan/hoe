@@ -293,6 +293,8 @@ enum QEEventType {
 #define KEY_ESC1(c) ((c) | 0xe100)
 #define KEY_CTRLX(c) ((c) | 0xe200)
 #define KEY_CTRLXRET(c) ((c) | 0xe300)
+#define KEY_CTRLXR(c) ((c) | 0xe600)
+#define KEY_CTRLXRM(c) ((c) | 0xe700)
 #define KEY_CTRLH(c) ((c) | 0xe500)
 #define KEY_CTRL(c) ((c) & 0x1f)
 #define KEY_UP    KEY_ESC1('A')
@@ -1157,5 +1159,15 @@ int gxml_mode_init(EditState *s,
 /* image.c */
 void fill_border(EditState *s, int x, int y, int w, int h, int color);
 int qe_bitmap_format_to_pix_fmt(int format);
+
+/* rect_operations.c */
+void do_kill_rectangle(EditState *s);
+void do_delete_rectangle(EditState *s);
+void do_copy_rectangle_as_kill(EditState *s);
+void do_yank_rectangle(EditState *s);
+void do_clear_rectangle(EditState *s);
+void do_open_rectangle(EditState *s);
+void do_string_rectangle(EditState *s, const char *str);
+void do_number_rectangle(EditState *s, int start, const char *format);
 
 #endif

@@ -189,7 +189,7 @@ static void qe_register_binding2(int key,
                                  CmdDef *d, ModeDef *m)
 {
     int nb_keys;
-    unsigned int keys[3];
+    unsigned int keys[4];
     nb_keys = 0;
     if (key >= KEY_CTRLX(0) && key <= KEY_CTRLX(0xff)) {
         keys[nb_keys++] = KEY_CTRL('x');
@@ -198,6 +198,14 @@ static void qe_register_binding2(int key,
         keys[nb_keys++] = KEY_CTRL('x');
         keys[nb_keys++] = KEY_RET;
         keys[nb_keys++] = key & 0xff;
+    } else if (key >= KEY_CTRLXR(0) && key <= KEY_CTRLXR(0xff)) {
+        keys[nb_keys++] = KEY_CTRL('x');
+        keys[nb_keys++] = 'r';
+        keys[nb_keys++] = key & 0xff;
+    } else if (key >= KEY_CTRLXRM(0) && key <= KEY_CTRLXRM(0xff)) {
+        keys[nb_keys++] = KEY_CTRL('x');
+        keys[nb_keys++] = 'r';
+        keys[nb_keys++] = KEY_META(key & 0xff);
     } else if (key >= KEY_CTRLH(0) && key <= KEY_CTRLH(0xff)) {
         keys[nb_keys++] = KEY_CTRL('h');
         keys[nb_keys++] = key & 0xff;
