@@ -71,7 +71,12 @@ qfribidi.o: qfribidi.c qfribidi.h
 clean:
 	make -C plugins clean
 	rm -f *.o *~ TAGS gmon.out core \
-           $(APP_NAME) qfribidi
+           $(APP_NAME) qfribidi tests/test_rect
+
+.PHONY: test
+test: $(APP_NAME)
+	@$(CC) $(DEFINES) $(CFLAGS) -I. -o tests/test_rect tests/test_rect.c rect_operations.o buffer.o charset.o util.o cutils.o $(LIBS)
+	@./tests/test_rect
 
 install: $(APP_NAME)
 	install -s -m 755 $(APP_NAME) $(prefix)/bin/$(APP_NAME)
