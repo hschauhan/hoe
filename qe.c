@@ -51,6 +51,13 @@ ModeSavedData *generic_mode_save_data(EditState *s);
 void generic_text_display(EditState *s);
 static void display1(DisplayState *s);
 #ifndef CONFIG_TINY
+#define MOTION_NONE       0
+#define MOTION_MODELINE   1
+#define MOTION_RSEPARATOR 2
+#define MOTION_TEXT       3
+
+static int motion_type = MOTION_NONE;
+static EditState *motion_target = NULL;
 static void save_selection(void);
 #endif
 static CompletionFunc find_completion(const char *name);
@@ -1438,13 +1445,16 @@ void do_return(EditState *s)
 
 void do_break(EditState *s)
 {
-    /* well, currently nothing needs to be aborted in global context */
+    s->show_selection = 0;
+    put_status(s, "Quit");
 }
 
 /* block functions */
 void do_set_mark(EditState *s)
 {
     s->b->mark = s->offset;
+    s->show_selection = 1;
+    put_status(s, "Mark set");
 }
 
 EditBuffer *new_yank_buffer(void)
@@ -1499,6 +1509,7 @@ void do_kill_region(EditState *s, int kill)
         eb_delete(s->b, p1, len);
         s->offset = p1;
     }
+    s->show_selection = 0;
     selection_activate(qs->screen);
 }
 
@@ -1543,6 +1554,7 @@ void do_exchange_point_and_mark(EditState *s)
     tmp = s->b->mark;
     s->b->mark = s->offset;
     s->offset = tmp;
+    s->show_selection = 1;
 }
 
 static int reload_buffer(EditState *s, EditBuffer *b, FILE *f1)
@@ -3521,6 +3533,28 @@ void exec_command(EditState *s, CmdDef *d, int argval)
     parse_args(es);
 }
 
+static int is_motion_cmd(void *func)
+{
+    if (func == (void *)do_up_down ||
+        func == (void *)do_left_right ||
+        func == (void *)do_word_right ||
+        func == (void *)do_bol ||
+        func == (void *)do_eol ||
+        func == (void *)do_scroll_up_down ||
+        func == (void *)do_bof ||
+        func == (void *)do_eof ||
+        func == (void *)do_goto_line ||
+        func == (void *)do_goto_char ||
+        func == (void *)do_backward_paragraph ||
+        func == (void *)do_forward_paragraph ||
+        func == (void *)do_exchange_point_and_mark ||
+        func == (void *)do_match_parenthesis ||
+        func == (void *)do_set_mark) {
+        return 1;
+    }
+    return 0;
+}
+
 /* parse as much arguments as possible. ask value to user if possible */
 static void parse_args(ExecCmdState *es)
 {
@@ -3612,7 +3646,8 @@ static void parse_args(ExecCmdState *es)
                 s->compose_len = 0;
         }
 #ifndef CONFIG_TINY
-        save_selection();
+        if (motion_type == MOTION_TEXT || !is_motion_cmd(d->action.func))
+            save_selection();
 #endif
         call_func(d->action.func, es->nb_args, es->args, es->args_type);
     } while (--rep_count > 0);
@@ -6066,13 +6101,6 @@ void window_resize(EditState *s, int target_w, int target_h)
 
 /* mouse handling */
 
-#define MOTION_NONE       0
-#define MOTION_MODELINE   1
-#define MOTION_RSEPARATOR 2
-#define MOTION_TEXT       3
-
-static int motion_type = MOTION_NONE;
-static EditState *motion_target;
 static int motion_x, motion_y;
 
 int check_motion_target(EditState *s)

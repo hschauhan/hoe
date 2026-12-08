@@ -114,7 +114,8 @@ CmdDef basic_commands[] = {
     CMD0( KEY_CTRLXRET('l'), KEY_NONE, "toggle-line-numbers", do_line_numbers)
     CMD0( KEY_NONE, KEY_NONE, "global-set-line-num-mode\0i{Line number mode (0 or 1): }",
           do_global_set_line_numbers)
-    CMD0( KEY_CTRLXRET('t'), KEY_F7, "display-tabs", do_show_tabs)
+    CMD0( KEY_F11, KEY_CTRLX('w'), "display-tabs", do_show_tabs)
+    CMD0( KEY_CTRLXRET('t'), KEY_NONE, "toggle-whitespace", do_show_tabs)
     CMD0( KEY_CTRLXRET('k'), KEY_NONE, "truncate-lines", do_line_truncate )
     CMD0( KEY_CTRLXRET('w'), KEY_NONE, "word-wrap", do_word_wrap)
     CMD0( KEY_NONE, KEY_NONE, "delete-trailing-whitespace", do_delete_trailing_whitespace)

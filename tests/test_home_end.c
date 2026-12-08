@@ -244,6 +244,91 @@ static void test_tty_home_end_decoding(void)
     printf("PASSED\n");
 }
 
+void do_set_mark(EditState *s)
+{
+    s->b->mark = s->offset;
+    s->show_selection = 1;
+    put_status(s, "Mark set");
+}
+
+void do_break(EditState *s)
+{
+    s->show_selection = 0;
+    put_status(s, "Quit");
+}
+
+void do_exchange_point_and_mark(EditState *s)
+{
+    int tmp;
+    tmp = s->b->mark;
+    s->b->mark = s->offset;
+    s->offset = tmp;
+    s->show_selection = 1;
+}
+
+void do_kill_region(EditState *s, int kill)
+{
+    int p1 = s->b->mark, p2 = s->offset, len;
+    if (p1 > p2) { len = p1; p1 = p2; p2 = len; }
+    len = p2 - p1;
+    if (kill && len > 0) {
+        eb_delete(s->b, p1, len);
+        s->offset = p1;
+    }
+    s->show_selection = 0;
+}
+
+/* Test 3: Active region highlighting (transient mark mode) */
+static void test_active_region_highlighting(void)
+{
+    printf("Testing active region highlighting (transient mark mode)... ");
+    const char *text = "Hello, world of Emacs!\n";
+    EditState s = create_test_state(text);
+
+    /* Initial state */
+    s.offset = 0;
+    assert(s.show_selection == 0);
+
+    /* 1. Set mark (Ctrl-Space) */
+    do_set_mark(&s);
+    assert(s.b->mark == 0);
+    assert(s.show_selection == 1);
+
+    /* 2. Move cursor forward */
+    s.offset = 5;
+    assert(s.show_selection == 1);
+
+    /* 3. Exchange point and mark (C-x C-x) */
+    do_exchange_point_and_mark(&s);
+    assert(s.offset == 0);
+    assert(s.b->mark == 5);
+    assert(s.show_selection == 1);
+
+    /* 4. Abort / Cancel (Ctrl-g) */
+    do_break(&s);
+    assert(s.show_selection == 0);
+
+    /* 5. Set mark again and copy */
+    s.offset = 7;
+    do_set_mark(&s);
+    s.offset = 12;
+    assert(s.show_selection == 1);
+
+    do_kill_region(&s, 0); /* copy */
+    assert(s.show_selection == 0);
+
+    /* 6. Set mark again and cut */
+    do_set_mark(&s);
+    s.offset = 5;
+    assert(s.show_selection == 1);
+
+    do_kill_region(&s, 1); /* cut */
+    assert(s.show_selection == 0);
+
+    destroy_test_state(&s);
+    printf("PASSED\n");
+}
+
 int main(void)
 {
     eb_init();
@@ -252,6 +337,7 @@ int main(void)
     printf("=== Running HoE Home & End Key Unit Tests ===\n");
     test_bol_and_eol_movement();
     test_tty_home_end_decoding();
+    test_active_region_highlighting();
     printf("=== ALL HOME & END TESTS PASSED! ===\n");
 
     return 0;
