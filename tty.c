@@ -32,9 +32,9 @@
 #include "qe.h"
 
 typedef struct TTYChar {
-    unsigned short ch;
-    unsigned char bgcolor;
-    unsigned char fgcolor;
+    unsigned int ch;
+    QEColor bgcolor;
+    QEColor fgcolor;
 } TTYChar;
 
 enum InputState {
@@ -53,6 +53,8 @@ typedef struct TTYState {
     /* input handling */
     enum InputState input_state;
     int input_param;
+    int input_param2;
+    int input_has_param2;
     int utf8_state;
     int utf8_index;
     unsigned char buf[10];
@@ -60,7 +62,7 @@ typedef struct TTYState {
 
 static void tty_resize(int sig);
 static void term_exit(void);
-static void tty_read_handler(void *opaque);
+void tty_read_handler(void *opaque);
 
 static struct TTYState tty_state;
 static QEditScreen *tty_screen;
@@ -274,7 +276,7 @@ static int term_is_user_input_pending(QEditScreen *s)
         return 0;
 }
 
-static void tty_read_handler(void *opaque)
+void tty_read_handler(void *opaque)
 {
     QEditScreen *s = opaque;
     TTYState *ts = s->private;
@@ -310,6 +312,8 @@ static void tty_read_handler(void *opaque)
         if (ch == '[') {
             ts->input_state = IS_CSI;
             ts->input_param = 0;
+            ts->input_param2 = 0;
+            ts->input_has_param2 = 0;
         } else if (ch == 'O') {
             ts->input_state = IS_ESC2;
         } else {
@@ -319,44 +323,93 @@ static void tty_read_handler(void *opaque)
         }
         break;
     case IS_CSI:
-        if (!isdigit(ch)) {
+        if (isdigit(ch)) {
+            if (ts->input_has_param2)
+                ts->input_param2 = ts->input_param2 * 10 + ch - '0';
+            else
+                ts->input_param = ts->input_param * 10 + ch - '0';
+        } else if (ch == ';') {
+            ts->input_has_param2 = 1;
+            ts->input_param2 = 0;
+        } else {
             ts->input_state = IS_NORM;
             switch(ch) {
             case '~':
-                ch = KEY_ESC1(ts->input_param);
+                if (ts->input_param == 1 || ts->input_param == 7) {
+                    if (ts->input_has_param2 && ts->input_param2 == 5)
+                        ch = KEY_CTRL_HOME;
+                    else
+                        ch = KEY_HOME;
+                } else if (ts->input_param == 4 || ts->input_param == 8) {
+                    if (ts->input_has_param2 && ts->input_param2 == 5)
+                        ch = KEY_CTRL_END;
+                    else
+                        ch = KEY_END;
+                } else if (ts->input_param == 2) {
+                    ch = KEY_INSERT;
+                } else if (ts->input_param == 3) {
+                    ch = KEY_DELETE;
+                } else if (ts->input_param == 5) {
+                    ch = KEY_PAGEUP;
+                } else if (ts->input_param == 6) {
+                    ch = KEY_PAGEDOWN;
+                } else if (ts->input_param == 23) {
+                    ch = KEY_F11;
+                } else if (ts->input_param == 24) {
+                    ch = KEY_F12;
+                } else {
+                    ch = KEY_ESC1(ts->input_param);
+                }
                 goto the_end;
             case 'H':
-                ch = KEY_HOME;
+                if (ts->input_has_param2 && ts->input_param2 == 5)
+                    ch = KEY_CTRL_HOME;
+                else
+                    ch = KEY_HOME;
                 goto the_end;
             case 'F':
-                ch = KEY_END;
+                if (ts->input_has_param2 && ts->input_param2 == 5)
+                    ch = KEY_CTRL_END;
+                else
+                    ch = KEY_END;
                 goto the_end;
             case 'Z':
                 ch = KEY_SHIFT_TAB;
                 goto the_end;
             default:
-                /* xterm CTRL-arrows */
-                if (ts->input_param == 5 && ch >= 'A' && ch <= 'D')
+                /* xterm CTRL-arrows: \e[1;5A..D or \e[5A..D */
+                if (((ts->input_has_param2 && ts->input_param2 == 5) || ts->input_param == 5) &&
+                    ch >= 'A' && ch <= 'D')
                     ch += 'a' - 'A';
                 ch = KEY_ESC1(ch);
                 goto the_end;
             }
-        } else {
-            ts->input_param = ts->input_param * 10 + ch - '0';
         }
         break;
     case IS_ESC2:
-        /* xterm fn */
+        /* xterm fn & application keypad / cursor mode */
         ts->input_state = IS_NORM;
         if (ch >= 'P' && ch <= 'S') {
             ch = KEY_F1 + ch - 'P';
-        the_end:
-            ev->key_event.type = QE_KEY_EVENT;
-            ev->key_event.key = ch;
-            qe_handle_event(ev);
+            goto the_end;
+        } else if (ch == 'H') {
+            ch = KEY_HOME;
+            goto the_end;
+        } else if (ch == 'F') {
+            ch = KEY_END;
+            goto the_end;
+        } else if (ch >= 'A' && ch <= 'D') {
+            ch = KEY_ESC1(ch);
+            goto the_end;
         }
         break;
     }
+    return;
+
+ the_end:
+    ev->key_event.type = QE_KEY_EVENT;
+    ev->key_event.key = ch;
+    qe_handle_event(ev);
 }
 
 static inline int color_dist(unsigned int c1, unsigned c2)
@@ -405,27 +458,25 @@ static void term_fill_rectangle(QEditScreen *s,
     int x, y;
     TTYChar *ptr;
     int wrap = s->width - w;
-    int bgcolor;
 
     ptr = ts->screen + y1 * s->width + x1;
     if (color == QECOLOR_XOR) {
         for(y=y1;y<y2;y++) {
             ts->line_updated[y] = 1;
             for(x=x1;x<x2;x++) {
-                ptr->bgcolor ^= 7;
-                ptr->fgcolor ^= 7;
+                ptr->bgcolor = ~ptr->bgcolor & 0x00ffffff;
+                ptr->fgcolor = ~ptr->fgcolor & 0x00ffffff;
                 ptr++;
             }
             ptr += wrap;
         }
     } else {
-        bgcolor = get_tty_color(color);
         for(y=y1;y<y2;y++) {
             ts->line_updated[y] = 1;
             for(x=x1;x<x2;x++) {
-                ptr->bgcolor = bgcolor;
+                ptr->bgcolor = color;
                 ptr->ch = ' ';
-                ptr->fgcolor = 7;
+                ptr->fgcolor = qe_styles[QE_STYLE_DEFAULT].fg_color;
                 ptr++;
             }
             ptr += wrap;
@@ -495,7 +546,8 @@ static void term_draw_text(QEditScreen *s, QEFont *font,
 {
     TTYState *ts = s->private;
     TTYChar *ptr;
-    int fgcolor, w, n;
+    QEColor fgcolor;
+    int w, n;
     unsigned int cc;
     
     if (y < s->clip_y1 ||
@@ -504,7 +556,7 @@ static void term_draw_text(QEditScreen *s, QEFont *font,
         return;
     
     ts->line_updated[y] = 1;
-    fgcolor = get_tty_color(color);
+    fgcolor = color;
     ptr = ts->screen + y * s->width;
 
     if (x < s->clip_x1) {
@@ -558,17 +610,30 @@ static void term_set_clip(QEditScreen *s,
 {
 }
 
+static int term_has_truecolor(void)
+{
+    const char *ct = getenv("COLORTERM");
+    if (ct && (!strcasecmp(ct, "truecolor") || !strcasecmp(ct, "24bit")))
+        return 1;
+    const char *term = getenv("TERM");
+    if (term && (strstr(term, "xterm") || strstr(term, "256color") ||
+                 strstr(term, "kitty") || strstr(term, "alacritty") ||
+                 strstr(term, "wezterm") || strstr(term, "foot") ||
+                 strstr(term, "screen") || strstr(term, "tmux")))
+        return 1;
+    return 0;
+}
+
 static void term_flush(QEditScreen *s)
 {
     TTYState *ts = s->private;
     TTYChar *ptr, *optr;
-    int x, y, bgcolor, fgcolor;
+    int x, y;
+    QEColor bgcolor = (QEColor)-1, fgcolor = (QEColor)-1;
     char buf[10];
     unsigned int cc;
+    int truecolor = term_has_truecolor();
 
-    bgcolor = -1;
-    fgcolor = -1;
-            
     for(y=0;y<s->height;y++) {
         if (ts->line_updated[y]) {
             ts->line_updated[y] = 0;
@@ -586,8 +651,14 @@ static void term_flush(QEditScreen *s)
                              (bgcolor != ptr->bgcolor))) {
                             fgcolor = ptr->fgcolor;
                             bgcolor = ptr->bgcolor;
-                            printf("\033[;%d;%dm", 
-                                   30 + fgcolor, 40 + bgcolor);
+                            if (truecolor) {
+                                printf("\033[38;2;%d;%d;%dm\033[48;2;%d;%d;%dm",
+                                       (fgcolor >> 16) & 0xff, (fgcolor >> 8) & 0xff, fgcolor & 0xff,
+                                       (bgcolor >> 16) & 0xff, (bgcolor >> 8) & 0xff, bgcolor & 0xff);
+                            } else {
+                                printf("\033[;%d;%dm", 
+                                       30 + get_tty_color(fgcolor), 40 + get_tty_color(bgcolor));
+                            }
                         }
                         /* do not display escape codes or invalid codes */
                         if (cc < 32 || (cc >= 128 && cc < 128 + 32)) {
