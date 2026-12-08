@@ -258,10 +258,11 @@ static void insert_spaces(EditState *s, int *offset_ptr, int i)
     *offset_ptr = offset;
 }
 
-static void do_py_indent(EditState *s)
+void do_py_indent(EditState *s)
 {
     int offset, offset1, offset2, offsetl, c, pos, size, line_num, col_num;
     int i, eoi_found, len, pos1, lpos, style, line_num1, state;
+    int saved_offset, line_start;
     unsigned int buf[MAX_BUF_SIZE], *p;
     unsigned char stack[MAX_STACK_SIZE];
     char buf1[64], *q;
@@ -269,11 +270,17 @@ static void do_py_indent(EditState *s)
 
     (void)stack;
 
+    if (s->b->flags & BF_READONLY)
+        return;
+
+    saved_offset = s->offset;
+
     /* find start of line */
     eb_get_pos(s->b, &line_num, &col_num, s->offset);
     line_num1 = line_num;
     offset = s->offset;
     offset = eb_goto_bol(s->b, offset);
+    line_start = offset;
     /* now find previous lines and compute indent */
     pos = 0;
     lpos = -1; /* position of the last instruction start */
@@ -458,12 +465,21 @@ static void do_py_indent(EditState *s)
     }
     /* insert needed spaces */
     insert_spaces(s, &offset, pos);
-    s->offset = offset;
+    if (saved_offset <= offset1) {
+        s->offset = offset;
+    } else {
+        s->offset += (offset - line_start);
+        if (s->offset > s->b->total_size)
+            s->offset = s->b->total_size;
+    }
 }
     
 void do_py_indent_region(EditState *s)
 {
     int col_num, p1, p2, tmp;
+
+    if (s->b->flags & BF_READONLY)
+        return;
 
     /* we do it with lines to avoid offset variations during indenting */
     eb_get_pos(s->b, &p1, &col_num, s->offset);
@@ -483,6 +499,8 @@ void do_py_indent_region(EditState *s)
 
 void do_py_electric(EditState *s, int key)
 {
+    if (s->b->flags & BF_READONLY)
+        return;
     do_char(s, key);
     do_py_indent(s);
 }

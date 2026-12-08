@@ -20,14 +20,22 @@
 
 static const char c_keywords[] = 
 "|auto|break|case|const|continue|do|else|enum|extern|for|goto|"
-"if|register|return|static|struct|switch|typedef|union|volatile|while|"
+"if|register|restrict|__restrict|__restrict__|"
+"return|sizeof|static|struct|switch|typedef|union|volatile|__volatile__|__volatile|while|"
+"asm|__asm__|__attribute__|typeof|__typeof__|__typeof|alignas|alignof|"
+"constexpr|static_assert|_Static_assert|_Alignas|_Alignof|"
 "class|private|public|protected|try|except|template|typename|throw|"
 "using|namespace|catch|explicit|virtual|noexcept|operator|new|delete|";
 
 /* NOTE: 'var' is added for javascript */
 static const char c_types[] = 
-"|char|double|float|int|long|unsigned|short|signed|void|var|"
-"u8|uint8_t|u16|uint16_t|u32|uint32_t|u64|uint64_t|bool|"
+"|char|double|float|int|long|unsigned|short|signed|void|var|bool|"
+"inline|__inline|__inline__|"
+"u8|uint8_t|u16|uint16_t|u32|uint32_t|u64|uint64_t|"
+"s8|int8_t|s16|int16_t|s32|int32_t|s64|int64_t|"
+"uchar|ushort|uint|ulong|size_t|ssize_t|intptr_t|uintptr_t|ptrdiff_t|off_t|"
+"uint8|uint16|uint32|uint64|int8|int16|int32|int64|"
+"paddr_t|vaddr_t|register_t|"
 "vector|ordered_map|unordered_map|string|nullptr|";
 
 static int get_c_keyword(char *buf, int buf_size, unsigned int **pp)
@@ -322,10 +330,11 @@ static void insert_spaces(EditState *s, int *offset_ptr, int i)
     *offset_ptr = offset;
 }
 
-static void do_c_indent(EditState *s)
+void do_c_indent(EditState *s)
 {
     int offset, offset1, offset2, offsetl, c, pos, size, line_num, col_num;
     int i, eoi_found, len, pos1, lpos, style, line_num1, state;
+    int saved_offset, line_start;
     unsigned int buf[MAX_BUF_SIZE], *p;
     unsigned char stack[MAX_STACK_SIZE];
     char buf1[64], *q;
@@ -333,11 +342,17 @@ static void do_c_indent(EditState *s)
 
     (void)stack;
 
+    if (s->b->flags & BF_READONLY)
+        return;
+
+    saved_offset = s->offset;
+
     /* find start of line */
     eb_get_pos(s->b, &line_num, &col_num, s->offset);
     line_num1 = line_num;
     offset = s->offset;
     offset = eb_goto_bol(s->b, offset);
+    line_start = offset;
     /* now find previous lines and compute indent */
     pos = 0;
     lpos = -1; /* position of the last instruction start */
@@ -407,7 +422,28 @@ static void do_c_indent(EditState *s)
                 case '(':
                 case '[':
                     if (stack_ptr == 0) {
-                        pos = find_pos(s, buf, p - buf) + 1;
+                        /* Check if line has inline asm (e.g. __asm__ volatile ( or asm () */
+                        int is_asm = 0;
+                        for (int k = 0; k < len; k++) {
+                            int c1 = buf[k] & CHAR_MASK;
+                            if (c1 == 'a' && (k + 2) < len &&
+                                (buf[k+1] & CHAR_MASK) == 's' && (buf[k+2] & CHAR_MASK) == 'm') {
+                                is_asm = 1;
+                                break;
+                            }
+                            if (c1 == '_' && (k + 6) < len &&
+                                (buf[k+1] & CHAR_MASK) == '_' && (buf[k+2] & CHAR_MASK) == 'a' &&
+                                (buf[k+3] & CHAR_MASK) == 's' && (buf[k+4] & CHAR_MASK) == 'm' &&
+                                (buf[k+5] & CHAR_MASK) == '_' && (buf[k+6] & CHAR_MASK) == '_') {
+                                is_asm = 1;
+                                break;
+                            }
+                        }
+                        if (is_asm) {
+                            pos = pos1 + s->indent_size;
+                        } else {
+                            pos = find_pos(s, buf, p - buf) + 1;
+                        }
                         goto end_parse;
                     } else {
                         /* XXX: syntax check ? */
@@ -482,24 +518,49 @@ static void do_c_indent(EditState *s)
 	}
     }
 
-    for(i=0;i<len;i++) {
-        c = buf[i]; 
-        style = c >> STYLE_SHIFT;
-        /* if preprocess, no indent */
-        if (style == QE_STYLE_PREPROCESS) {
+    /* Skip leading whitespace in buf */
+    i = 0;
+    while (i < len && ((buf[i] & CHAR_MASK) == ' ' || (buf[i] & CHAR_MASK) == '\t'))
+        i++;
+
+    if (i < len) {
+        c = buf[i] & CHAR_MASK;
+        style = buf[i] >> STYLE_SHIFT;
+
+        /* Preprocessor line */
+        if (style == QE_STYLE_PREPROCESS || c == '#') {
             pos = 0;
-            break;
-        }
-        /* NOTE: strings & comments are correctly ignored there */
-        if (c == '}' || c == ':') {
+        } else if (c == '}') {
             pos -= s->indent_size;
             if (pos < 0)
                 pos = 0;
-            break;
-        }
-        if (c == '{' && pos == s->indent_size && !eoi_found) {
+        } else if (c == '{' && pos == s->indent_size && !eoi_found) {
             pos = 0;
-            break;
+        } else {
+            /* Check if the line starts with a label:
+             * 1. 'case ...:' or 'default:' -> aligned with switch (pos - s->indent_size)
+             * 2. '<identifier>:' -> goto label, placed at column 0 in Linux style!
+             */
+            char first_word[32];
+            int w = 0, j = i;
+            while (j < len && (isalnum(buf[j] & CHAR_MASK) || (buf[j] & CHAR_MASK) == '_') &&
+                   w < (int)sizeof(first_word) - 1) {
+                first_word[w++] = buf[j] & CHAR_MASK;
+                j++;
+            }
+            first_word[w] = '\0';
+
+            /* Skip spaces between word and colon */
+            while (j < len && isspace(buf[j] & CHAR_MASK))
+                j++;
+
+            if (!strcmp(first_word, "case") || !strcmp(first_word, "default")) {
+                pos -= s->indent_size;
+                if (pos < 0)
+                    pos = 0;
+            } else if (w > 0 && j < len && (buf[j] & CHAR_MASK) == ':') {
+                pos = 0;
+            }
         }
     }
     
@@ -522,12 +583,21 @@ static void do_c_indent(EditState *s)
     }
     /* insert needed spaces */
     insert_spaces(s, &offset, pos);
-    s->offset = offset;
+    if (saved_offset <= offset1) {
+        s->offset = offset;
+    } else {
+        s->offset += (offset - line_start);
+        if (s->offset > s->b->total_size)
+            s->offset = s->b->total_size;
+    }
 }
     
 void do_c_indent_region(EditState *s)
 {
     int col_num, p1, p2, tmp;
+
+    if (s->b->flags & BF_READONLY)
+        return;
 
     /* we do it with lines to avoid offset variations during indenting */
     eb_get_pos(s->b, &p1, &col_num, s->offset);
@@ -547,6 +617,8 @@ void do_c_indent_region(EditState *s)
 
 void do_c_electric(EditState *s, int key)
 {
+    if (s->b->flags & BF_READONLY)
+        return;
     do_char(s, key);
     do_c_indent(s);
 }
@@ -581,8 +653,8 @@ int c_mode_init(EditState *s, ModeSavedData *saved_data)
 static CmdDef c_commands[] = {
     CMD0( KEY_CTRL('i'), KEY_NONE, "c-indent-command", do_c_indent)
     CMD0( KEY_NONE, KEY_NONE, "c-indent-region", do_c_indent_region)
-    CMD1( ';', KEY_NONE, "c-electric-semi&comma", do_c_electric, ';')
-    CMD1( ':', KEY_NONE, "c-electric-colon", do_c_electric, ':')
+    CMD1( KEY_NONE, KEY_NONE, "c-electric-semi&comma", do_c_electric, ';')
+    CMD1( KEY_NONE, KEY_NONE, "c-electric-colon", do_c_electric, ':')
     CMD1( KEY_NONE, KEY_NONE, "c-electric-obrace", do_c_electric, '{')
     CMD1( KEY_NONE, KEY_NONE, "c-electric-cbrace", do_c_electric, '}')
     CMD_DEF_END,
