@@ -800,6 +800,7 @@ typedef struct ModeDef {
 #define TTY_GET_BG(color) ((color) & 7)
 
 extern unsigned int tty_colors[]; /* from tty.c */
+void tty_read_handler(void *opaque);
 
 /* special selection style (cumulative with another style) */
 #define QE_STYLE_SEL     0x400
@@ -1115,6 +1116,8 @@ void do_kill_region(EditState *s, int kill);
 void do_kill_buffer(EditState *s, const char *bufname1);
 void text_move_bol(EditState *s);
 void text_move_eol(EditState *s);
+void do_bol(EditState *s);
+void do_eol(EditState *s);
 void do_load(EditState *s, const char *filename);
 void do_goto_line(EditState *s, int line);
 void switch_to_buffer(EditState *s, EditBuffer *b);
@@ -1142,9 +1145,19 @@ void get_style(EditState *e, QEStyleDef *style, int style_index);
 /* dired.c */
 void do_dired(EditState *s);
 
-/* c_mode.c */
+/* c_mode.c / clang.c */
 void c_colorize_line(unsigned int *buf, int len, 
                      int *colorize_state_ptr, int state_only);
+void do_c_indent(EditState *s);
+void do_c_electric(EditState *s, int key);
+void do_c_indent_region(EditState *s);
+
+/* pylang.c */
+void py_colorize_line(unsigned int *buf, int len,
+                      int *colorize_state_ptr, int state_only);
+void do_py_indent(EditState *s);
+void do_py_electric(EditState *s, int key);
+void do_py_indent_region(EditState *s);
 
 /* xml.c */
 int xml_mode_probe(ModeProbeData *p1);
@@ -1169,5 +1182,15 @@ void do_clear_rectangle(EditState *s);
 void do_open_rectangle(EditState *s);
 void do_string_rectangle(EditState *s, const char *str);
 void do_number_rectangle(EditState *s, int start, const char *format);
+
+/* asm-mode.c */
+void asm_colorize_line(unsigned int *buf, int len,
+                       int *colorize_state_ptr, int state_only);
+int asm_init(void);
+
+/* theme loading */
+int load_theme_file(EditState *e, const char *filename);
+void do_load_theme(EditState *e, const char *theme_name);
+void theme_completion(StringArray *cs, const char *input);
 
 #endif

@@ -2155,6 +2155,152 @@ void do_set_style(EditState *e, const char *stylestr,
     }
 }
 
+int load_theme_file(EditState *e, const char *filename)
+{
+    FILE *f;
+    char line[1024], stylename[64], prop[64], val[64];
+    char *p, *q;
+
+    f = fopen(filename, "r");
+    if (!f)
+        return -1;
+
+    while (fgets(line, sizeof(line), f)) {
+        p = line;
+        while (*p && isspace((unsigned char)*p))
+            p++;
+        if (*p == '#' || *p == '\0' || (p[0] == '/' && (p[1] == '/' || p[1] == '*')))
+            continue;
+
+        q = stylename;
+        while (*p && (isalnum((unsigned char)*p) || *p == '-' || *p == '_') &&
+               (q - stylename) < (int)sizeof(stylename) - 1) {
+            *q++ = *p++;
+        }
+        *q = '\0';
+        if (stylename[0] == '\0')
+            continue;
+
+        while (*p) {
+            while (*p && (isspace((unsigned char)*p) || *p == '{' || *p == ';' || *p == ',' || *p == ':'))
+                p++;
+            if (*p == '}' || *p == '\0')
+                break;
+            q = prop;
+            while (*p && (isalnum((unsigned char)*p) || *p == '-' || *p == '_') &&
+                   (q - prop) < (int)sizeof(prop) - 1) {
+                *q++ = *p++;
+            }
+            *q = '\0';
+
+            while (*p && (isspace((unsigned char)*p) || *p == ':' || *p == '='))
+                p++;
+
+            q = val;
+            while (*p && !isspace((unsigned char)*p) && *p != ';' && *p != '}' && *p != ',' &&
+                   (q - val) < (int)sizeof(val) - 1) {
+                *q++ = *p++;
+            }
+            *q = '\0';
+
+            if (prop[0] && val[0]) {
+                const char *norm_prop = prop;
+                if (!strcasecmp(prop, "fg") || !strcasecmp(prop, "foreground"))
+                    norm_prop = "color";
+                else if (!strcasecmp(prop, "bg") || !strcasecmp(prop, "background"))
+                    norm_prop = "background-color";
+                do_set_style(e, stylename, norm_prop, val);
+            }
+        }
+    }
+    fclose(f);
+    if (e && global_screen.dpy.dpy_open_font)
+        do_refresh(e);
+    return 0;
+}
+
+void do_load_theme(EditState *e, const char *theme_name)
+{
+    char path[1024];
+    const char *home;
+    int ret = -1;
+
+    if (!theme_name || !*theme_name) {
+        put_status(e, "Theme name required");
+        return;
+    }
+
+    if (strchr(theme_name, '/') || access(theme_name, R_OK) == 0) {
+        ret = load_theme_file(e, theme_name);
+    }
+    home = getenv("HOME");
+    if (ret != 0 && home) {
+        snprintf(path, sizeof(path), "%s/.hoe/themes/%s", home, theme_name);
+        ret = load_theme_file(e, path);
+        if (ret != 0) {
+            snprintf(path, sizeof(path), "%s/.hoe/themes/%s.theme", home, theme_name);
+            ret = load_theme_file(e, path);
+        }
+        if (ret != 0) {
+            snprintf(path, sizeof(path), "%s/.hoe/%s", home, theme_name);
+            ret = load_theme_file(e, path);
+        }
+    }
+    if (ret != 0) {
+        snprintf(path, sizeof(path), "%s/share/hoe/themes/%s", CONFIG_QE_PREFIX, theme_name);
+        ret = load_theme_file(e, path);
+    }
+    if (ret != 0) {
+        snprintf(path, sizeof(path), "/usr/local/share/hoe/themes/%s", theme_name);
+        ret = load_theme_file(e, path);
+    }
+    if (ret != 0) {
+        snprintf(path, sizeof(path), "/usr/share/hoe/themes/%s", theme_name);
+        ret = load_theme_file(e, path);
+    }
+
+    if (ret == 0) {
+        put_status(e, "Loaded theme '%s'", theme_name);
+    } else {
+        put_status(e, "Could not load theme '%s'", theme_name);
+    }
+}
+
+void theme_completion(StringArray *cs, const char *input)
+{
+    const char *home = getenv("HOME");
+    char path[1024];
+    FindFileState *ffs;
+    int len = strlen(input);
+
+    add_string(cs, "gruvbox");
+    add_string(cs, "default");
+
+    if (home) {
+        snprintf(path, sizeof(path), "%s/.hoe/themes", home);
+        ffs = find_file_open(path, "*");
+        if (ffs) {
+            while (find_file_next(ffs, path, sizeof(path)) == 0) {
+                const char *base = qe_basename(path);
+                if (base[0] != '.' && !strncmp(base, input, len))
+                    add_string(cs, base);
+            }
+            find_file_close(ffs);
+        }
+    }
+    /* Also scan system themes directory */
+    snprintf(path, sizeof(path), "%s/share/hoe/themes", CONFIG_QE_PREFIX);
+    ffs = find_file_open(path, "*");
+    if (ffs) {
+        while (find_file_next(ffs, path, sizeof(path)) == 0) {
+            const char *base = qe_basename(path);
+            if (base[0] != '.' && !strncmp(base, input, len))
+                add_string(cs, base);
+        }
+        find_file_close(ffs);
+    }
+}
+
 void do_set_display_size(EditState *s, int w, int h)
 {
     if (w != NO_ARG && h != NO_ARG) {
@@ -6417,6 +6563,32 @@ void parse_config(EditState *e)
 {
     FindFileState *ffs;
     char filename[1024];
+    const char *home;
+    int theme_loaded = 0;
+
+    /* Load ~/.hoe/theme or user gruvbox if present */
+    home = getenv("HOME");
+    if (home) {
+        snprintf(filename, sizeof(filename), "%s/.hoe/theme", home);
+        if (access(filename, R_OK) == 0) {
+            load_theme_file(e, filename);
+            theme_loaded = 1;
+        } else {
+            snprintf(filename, sizeof(filename), "%s/.hoe/themes/gruvbox", home);
+            if (access(filename, R_OK) == 0) {
+                load_theme_file(e, filename);
+                theme_loaded = 1;
+            }
+        }
+    }
+    if (!theme_loaded) {
+        snprintf(filename, sizeof(filename), "%s/share/hoe/themes/gruvbox", CONFIG_QE_PREFIX);
+        if (access(filename, R_OK) == 0) {
+            load_theme_file(e, filename);
+        } else if (access("/usr/share/hoe/themes/gruvbox", R_OK) == 0) {
+            load_theme_file(e, "/usr/share/hoe/themes/gruvbox");
+        }
+    }
 
     ffs = find_file_open(qe_state.res_path, "config");
     if (!ffs)
@@ -6632,6 +6804,7 @@ _no_backup_dir:
     register_completion("command", command_completion);
     register_completion("charset", charset_completion);
     register_completion("style", style_completion);
+    register_completion("theme", theme_completion);
     register_completion("file", file_completion);
     register_completion("buffer", buffer_completion);
 

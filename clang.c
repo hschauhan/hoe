@@ -38,6 +38,13 @@ static const char c_types[] =
 "paddr_t|vaddr_t|register_t|"
 "vector|ordered_map|unordered_map|string|nullptr|";
 
+static const char c_attributes[] = 
+"|__read_mostly|__init|__exit|__initdata|__exitdata|"
+"__noreturn|__always_inline|__noinline|__pure|__const|"
+"__packed|__aligned|__section|__weak|__alias|__used|__unused|__maybe_unused|"
+"__force|__must_check|__bitwise|__user|__kernel|__percpu|__rcu|"
+"__attribute__|__attribute|asmlinkage|fastcall|";
+
 static int get_c_keyword(char *buf, int buf_size, unsigned int **pp)
 {
     unsigned int *p, c;
@@ -190,6 +197,7 @@ void c_colorize_line(unsigned int *buf, int len,
             }
             set_color(p_start, p - p_start, QE_STYLE_STRING);
             break;
+        case ';':
         case '=':
             p++;
             /* exit type declaration */
@@ -216,6 +224,9 @@ void c_colorize_line(unsigned int *buf, int len,
                         type_decl = 1;
                     }
                     set_color(p_start, p1 - p_start, QE_STYLE_TYPE);
+                } else if (strstr(c_attributes, kbuf) || (kbuf[1] == '_' && kbuf[2] == '_')) {
+                    /* Compiler directives and attributes (e.g. __read_mostly, __init, __attribute__) */
+                    set_color(p_start, p1 - p_start, QE_STYLE_TAG);
                 } else {
                     /* assume typedef if starting at first column */
                     if (p_start == buf)

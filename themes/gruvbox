@@ -1,0 +1,32 @@
+/*
+ * Gruvbox Dark Theme for HoE (Himanshu's Own Emacs)
+ *
+ * Custom Palette:
+ * - Default: #ebdbb2 on #282828
+ * - Comments: Mehendi green (#8a9a5b)
+ * - Strings: Very light red (#f07167)
+ * - Keywords: Gruvbox red (#fb4934)
+ * - Functions: Gruvbox yellow (#fabd2f)
+ * - Types / Inline: Gruvbox light blue (#83a598)
+ * - Variables: White / Light foreground (#ebdbb2)
+ * - Compiler Directives / Attributes: Gruvbox cyan / aqua (#8ec07c)
+ * - Preprocessor: Gruvbox orange (#fe8019)
+ * - Mode line: #ebdbb2 on #3c3836
+ * - Selection: #ebdbb2 on #504945
+ */
+
+default { color: #ebdbb2; background-color: #282828; }
+mode-line { color: #ebdbb2; background-color: #3c3836; }
+minibuf { color: #fabd2f; }
+status { color: #fabd2f; }
+comment { color: #8a9a5b; }
+string { color: #f07167; }
+keyword { color: #fb4934; }
+function { color: #fabd2f; }
+type { color: #83a598; }
+preprocess { color: #fe8019; }
+variable { color: #ebdbb2; }
+tag { color: #8ec07c; }
+selection { color: #ebdbb2; background-color: #504945; }
+highlight { color: #ebdbb2; background-color: #504945; }
+margin-highlight { color: #ebdbb2; background-color: #3c3836; }

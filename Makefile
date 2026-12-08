@@ -41,7 +41,7 @@ TARGETS+=$(APP_NAME)
 
 OBJS=qe.o charset.o buffer.o input.o display.o util.o hex.o list.o cutils.o \
      unix.o tty.o unihex.o pylang.o clang.o latex-mode.o bufed.o dired.o \
-     unicode_join.o patch-mode.o cscope.o rect_operations.o shell.o qeend.o
+     unicode_join.o patch-mode.o cscope.o rect_operations.o shell.o asm-mode.o qeend.o
 
 all: $(TARGETS) plugins
 
@@ -71,15 +71,24 @@ qfribidi.o: qfribidi.c qfribidi.h
 clean:
 	make -C plugins clean
 	rm -f *.o *~ TAGS gmon.out core \
-           $(APP_NAME) qfribidi tests/test_rect
+           $(APP_NAME) qfribidi tests/test_rect tests/test_indent tests/test_home_end tests/test_theme_asm
 
 .PHONY: test
 test: $(APP_NAME)
 	@$(CC) $(DEFINES) $(CFLAGS) -I. -o tests/test_rect tests/test_rect.c rect_operations.o buffer.o charset.o util.o cutils.o $(LIBS)
 	@./tests/test_rect
+	@$(CC) $(DEFINES) $(CFLAGS) -I. -o tests/test_indent tests/test_indent.c clang.o pylang.o buffer.o charset.o util.o cutils.o $(LIBS)
+	@./tests/test_indent
+	@$(CC) $(DEFINES) $(CFLAGS) -I. -o tests/test_home_end tests/test_home_end.c tty.o buffer.o charset.o util.o cutils.o $(LIBS)
+	@./tests/test_home_end
+	@$(CC) $(DEFINES) $(CFLAGS) -I. -o tests/test_theme_asm tests/test_theme_asm.c asm-mode.o clang.o buffer.o charset.o util.o cutils.o $(LIBS)
+	@./tests/test_theme_asm
 
 install: $(APP_NAME)
+	install -d -m 755 $(prefix)/bin
 	install -s -m 755 $(APP_NAME) $(prefix)/bin/$(APP_NAME)
+	install -d -m 755 $(prefix)/share/hoe/themes
+	install -m 644 themes/gruvbox $(prefix)/share/hoe/themes/gruvbox
 
 plugin_install:
 	make -C plugins install

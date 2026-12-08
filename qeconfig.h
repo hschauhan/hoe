@@ -14,6 +14,8 @@ CmdDef basic_commands[] = {
     CMD1( KEY_CTRL('v'), KEY_PAGEDOWN, "scroll-up", do_scroll_up_down, 1 )
     CMD0( KEY_HOME, KEY_CTRL('a'), "beginning-of-line", do_bol)
     CMD0( KEY_END, KEY_CTRL('e'), "end-of-line", do_eol)
+    CMD0( KEY_ESC1(1), KEY_ESC1('H'), "beginning-of-line", do_bol)
+    CMD0( KEY_ESC1(4), KEY_ESC1('F'), "end-of-line", do_eol)
     CMD0( KEY_ESC1(2), KEY_NONE, "overwrite-mode", do_insert)
     CMD0( KEY_CTRL('d'), KEY_DELETE, "delete-char", do_delete_char)
     CMD0( 127, KEY_NONE, "backward-delete-char", do_backspace)
@@ -102,6 +104,7 @@ CmdDef basic_commands[] = {
 
     /* styles & display */
     CMD( KEY_NONE, KEY_NONE, "set-style\0s{Style: }[style]|style|s{CSS Property Name: }s{CSS Property Value: }", do_set_style)
+    CMD( KEY_NONE, KEY_NONE, "load-theme\0s{Load theme: }[theme]|theme|", do_load_theme)
     CMD( KEY_NONE, KEY_NONE, "set-display-size\0i{Width: }i{Height: }", do_set_display_size)
     CMD( KEY_NONE, KEY_NONE, "set-system-font\0ss", do_set_system_font)
     CMD0( KEY_CTRLX('f'), KEY_NONE, "toggle-full-screen", do_toggle_full_screen)
